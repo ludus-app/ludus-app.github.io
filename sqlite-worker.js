@@ -88,25 +88,62 @@ function salvaRiserva({ sqlite3, riserva }, voce) {
     }, 150);
 }
 
+// Un database già salvato: nella cartella dell'archivio, un file oltre l'intestazione di 4 KB di sqlite
+// (i posti liberi dell'archivio sono solo intestazione). Un file che non si legge è ancora aperto da
+// un'altra pagina: quindi c'è.
+async function haDatabase(radice) {
+    let cartella;
+    try {
+        cartella = await (await radice.getDirectoryHandle('.ludus-opfs')).getDirectoryHandle('.opaque');
+    } catch (e) {
+        return false;
+    }
+    for await (const file of cartella.values()) {
+        if (file.kind !== 'file') continue;
+        try {
+            if ((await file.getFile()).size > 4096) return true;
+        } catch (e) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const pronto = (async () => {
     const sqlite3 = await sqlite3InitModule();
     await prendiBlocco();
     let pool = null;
     let errore = null;
-    // Appena dopo un ricaricamento i file della pagina vecchia possono essere ancora aperti.
-    for (let tentativo = 0; tentativo < 20 && !pool; tentativo++) {
+    // OPFS c'è se la cartella del sito si apre; i dati di Ludus ci sono se c'è la cartella del database
+    // (".ludus-opfs"). In una finestra privata OPFS può esistere senza mai aprirsi: lì niente attese lunghe.
+    let opfs = false;
+    let dati = false;
+    try {
+        const radice = globalThis.FileSystemFileHandle && FileSystemFileHandle.prototype.createSyncAccessHandle
+            && await navigator.storage.getDirectory();
+        opfs = !!radice;
+        if (radice) dati = await haDatabase(radice);
+    } catch (e) {
+        errore = e;
+    }
+    // Appena dopo un ricaricamento i file della pagina vecchia possono essere ancora aperti: si riprova
+    // per qualche secondo. Senza preserveOnInitFailure un tentativo fallito cancella tutta la cartella del
+    // database; senza forceReinitIfPreviouslyFailed ogni tentativo restituisce l'errore del primo.
+    for (let tentativo = 0; opfs && tentativo < (dati ? 20 : 4) && !pool; tentativo++) {
         try {
-            pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'ludus-opfs', clearOnInit: false });
+            pool = await sqlite3.installOpfsSAHPoolVfs({
+                name: 'ludus-opfs', clearOnInit: false, preserveOnInitFailure: true, forceReinitIfPreviouslyFailed: true,
+            });
         } catch (e) {
             errore = e;
-            const nonDisponibile = !navigator.storage || !navigator.storage.getDirectory;
-            if (nonDisponibile || tentativo >= 3 && !/lock|access|handle|modif/i.test(String(e))) break;
             await attesa(250);
         }
     }
     let riserva = null;
     if (!pool) {
         console.warn('Ludus: OPFS non disponibile, uso IndexedDB.', errore);
+        // I dati salvati ci sono ma non si aprono: meglio dirlo che mostrare un'app vuota.
+        if (dati) avvisa('occupato', errore);
         try {
             riserva = await apriRiserva();
         } catch (e) {

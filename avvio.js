@@ -30,6 +30,8 @@ window.ludusCreaWorker = function () {
             ludusAvviso('avviso-scheda', "Ludus è già aperta in un'altra scheda: chiudila per continuare qui.", { testo: 'Riprova', fai: () => location.reload() });
         } else if (stato === 'libera') {
             if (document.getElementById('avviso-scheda')) location.reload();
+        } else if (stato === 'occupato') {
+            ludusAvviso('avviso-occupato', "Non riesco ad aprire i tuoi dati di Ludus: chiudi le altre schede con Ludus e ricarica. Finché vedi questo avviso, quello che fai qui non si salva con il resto.", { testo: 'Ricarica', fai: () => location.reload() });
         } else if (stato === 'memoria') {
             ludusAvviso('avviso-memoria', 'Questo browser non salva i dati (per esempio in una finestra privata): chiudendo la pagina si perde tutto.');
         }
